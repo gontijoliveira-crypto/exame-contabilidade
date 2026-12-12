@@ -2,16 +2,19 @@
 
 export class ErroDeEntrada extends Error {}
 
-const soDigitos = (v) => String(v ?? "").replace(/[.\-/\s]/g, "");
+const soDigitos = (v) => String(v ?? "").replace(/[.\-/\s]/g, "").toUpperCase();
 
-/** Confere os dígitos verificadores de um CNPJ numérico de 14 dígitos. */
+/**
+ * Confere os dígitos verificadores de um CNPJ de 14 posições, numérico ou alfanumérico
+ * (letras nas 12 primeiras posições, em vigor desde julho de 2026; cada caractere vale o código ASCII menos 48).
+ */
 export function cnpjValido(cnpj) {
-  if (!/^\d{14}$/.test(cnpj) || /^(\d)\1{13}$/.test(cnpj)) return false;
+  if (!/^[0-9A-Z]{12}\d{2}$/.test(cnpj) || /^(\d)\1{13}$/.test(cnpj)) return false;
   const digito = (base) => {
     let soma = 0;
     let peso = base.length - 7;
     for (const c of base) {
-      soma += Number(c) * peso--;
+      soma += (c.charCodeAt(0) - 48) * peso--;
       if (peso < 2) peso = 9;
     }
     const resto = soma % 11;
@@ -29,17 +32,17 @@ export function cnpjCompleto(valor) {
   return cnpj;
 }
 
-/** CNPJ base (8 dígitos), usado nas consultas. Aceita o CNPJ completo e tira a raiz. */
+/** CNPJ base (8 posições), usado em todas as APIs. Aceita o CNPJ completo e tira a raiz. */
 export function cnpjBase(valor) {
   const cnpj = soDigitos(valor);
-  if (/^\d{8}$/.test(cnpj)) return cnpj;
+  if (/^[0-9A-Z]{8}$/.test(cnpj)) return cnpj;
   return cnpjCompleto(cnpj).slice(0, 8);
 }
 
-/** Chave do documento fiscal eletrônico (só dígitos, até 100 caracteres; a da NF-e e do CT-e tem 44). */
+/** Chave do documento fiscal eletrônico: 44 posições (letras só quando o CNPJ do emitente é alfanumérico). */
 export function chaveDfe(valor) {
   const chave = soDigitos(valor);
-  if (!/^\d{44,100}$/.test(chave)) throw new ErroDeEntrada(`Chave do documento fiscal inválida: "${valor}".`);
+  if (!/^[0-9A-Z]{44}$/.test(chave)) throw new ErroDeEntrada(`Chave do documento fiscal inválida: "${valor}". Informe as 44 posições.`);
   return chave;
 }
 
