@@ -374,3 +374,12 @@ test('erros internos não vazam detalhes', () => {
   assert.equal(Nucleo.criar(amb).executar({ acao: 'toString' }).erro.codigo, 'requisicao');
   assert.equal(Nucleo.criar(amb).executar(null).erro.codigo, 'requisicao');
 });
+
+test('painel: apps-script/Portal.html está em dia com os arquivos da tela', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { montar } = require('../montar.js');
+  const atual = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Portal.html'), 'utf8');
+  assert.equal(atual, montar(), 'Rode "node montar.js" dentro da pasta portal.');
+  assert.doesNotMatch(atual, /src="(app|demo|config)\.js"/);
+});

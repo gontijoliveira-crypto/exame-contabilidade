@@ -7,6 +7,7 @@
  *
  * Instalação: veja portal/README.md. Em resumo, rode a função "instalar" uma
  * vez e publique como aplicativo da web (executar como: eu; acesso: qualquer pessoa).
+ * O link do aplicativo abre o portal inteiro (Portal.html), como os outros painéis.
  *
  * Propriedades do script usadas:
  *   PASTA_ID          pasta do Drive com os dados (criada por "instalar")
@@ -41,9 +42,21 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(resposta)).setMimeType(ContentService.MimeType.JSON);
 }
 
+/** Abre o portal como painel: o link do aplicativo da web mostra a tela inteira. */
 function doGet() {
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, servico: 'Portal Contabilidade Online' }))
-    .setMimeType(ContentService.MimeType.JSON);
+  return HtmlService.createHtmlOutputFromFile('Portal')
+    .setTitle('Contabilidade Online')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/** Chamada pela tela do painel (google.script.run). Mesma entrada do doPost. */
+function portalExecutar(req) {
+  try {
+    return PortalNucleo.criar(montarAmbiente_()).executar(req);
+  } catch (erro) {
+    console.error(erro);
+    return { ok: false, erro: { codigo: 'interno', mensagem: 'O portal ainda não foi instalado. Rode a função "instalar" no editor.' } };
+  }
 }
 
 function montarAmbiente_() {

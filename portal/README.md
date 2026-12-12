@@ -13,6 +13,7 @@ O repositório é público. Aqui ficam só o código e dados fictícios. Dados r
 | `demo.js` | Modo demonstração: duas empresas fictícias, guardadas só no navegador. |
 | `apps-script/Nucleo.js` | Todas as regras: entrada por código, sessão, quem vê cada empresa, validação e arquivos. |
 | `apps-script/Codigo.js` | Liga o núcleo ao Google Drive e ao Gmail (Google Apps Script). |
+| `apps-script/Portal.html` | A tela inteira em um arquivo, para abrir pelo link do Apps Script. Gerado por `montar.js`. |
 | `test/nucleo.test.js` | Testes do núcleo. |
 
 O mesmo `Nucleo.js` roda no servidor, na demonstração e nos testes. Por isso a demonstração se comporta como o portal real, inclusive nas regras de acesso.
@@ -30,14 +31,19 @@ npm test
 
 Não há dependências. Precisa de Node.js 20 ou mais novo.
 
-## Como ligar ao servidor (uma vez)
+## Como colocar no ar como painel (uma vez)
 
-1. Na conta Google do escritório, abra [script.google.com](https://script.google.com) e crie um projeto chamado "Portal Contabilidade Online".
-2. Crie dois arquivos de script e cole o conteúdo de `apps-script/Nucleo.js` e de `apps-script/Codigo.js`. Em Configurações do projeto, marque "Mostrar o arquivo de manifesto" e cole o conteúdo de `apps-script/appsscript.json`.
+O portal inteiro cabe em um projeto de Google Apps Script, como os outros painéis do escritório. O link do aplicativo da web abre a tela, e os dados ficam no Drive da mesma conta.
+
+1. Na conta Google do escritório, abra [script.google.com](https://script.google.com) e crie um projeto (sugestão de nome: "EXA - Portal do Cliente").
+2. Crie os arquivos do projeto com o conteúdo da pasta `apps-script/`: os scripts `Nucleo` e `Codigo` e o arquivo HTML `Portal`. Em Configurações do projeto, marque "Mostrar o arquivo de manifesto" e cole o conteúdo de `appsscript.json`.
 3. No editor, escolha a função `instalar` e clique em Executar. Autorize o acesso ao Drive e ao envio de e-mail. Ela cria a pasta "Portal Contabilidade Online - dados" no Drive e define o e-mail da conta como primeiro acesso de escritório.
-4. Clique em Implantar, Nova implantação, tipo "App da Web". Executar como: eu. Quem pode acessar: qualquer pessoa. Copie o endereço que termina em `/exec`.
-5. Cole esse endereço em `apiUrl`, no arquivo `config.js`, e publique a alteração.
-6. Abra o portal, entre com o e-mail do escritório, cadastre as empresas em "Empresas e acessos" e depois os e-mails de cada cliente.
+4. Clique em Implantar, Nova implantação, tipo "App da Web". Executar como: eu. Quem pode acessar: qualquer pessoa. O endereço que termina em `/exec` é o link do painel. Ele pode ganhar um link curto, como os outros.
+5. Abra o link, entre com o e-mail do escritório, cadastre as empresas em "Empresas e acessos" e depois os e-mails de cada cliente.
+
+`apps-script/Portal.html` é gerado a partir dos arquivos da tela. Depois de mudar `index.html`, `estilo.css` ou `app.js`, rode `node montar.js` (o teste acusa se esquecer). Sempre que os arquivos de `apps-script/` mudarem, cole de novo no projeto e crie uma nova versão da implantação.
+
+Alternativa: manter a tela no site (`examecontabilidade.com.br/portal/`) e usar o Apps Script só como servidor. Nesse caso, cole o endereço `/exec` em `apiUrl`, no arquivo `config.js`.
 
 Propriedades opcionais do script (Configurações do projeto, Propriedades do script):
 

@@ -9,8 +9,16 @@
   'use strict';
   var N = window.PortalNucleo;
   var CFG = window.PORTAL_CONFIG || {};
-  var DEMO = !CFG.apiUrl;
-  var guarda = DEMO ? window.sessionStorage : window.localStorage;
+  // Três modos: dentro do Apps Script (painel), ligado a um servidor por endereço, ou demonstração.
+  var GAS = typeof google !== 'undefined' && google.script && google.script.run ? google.script.run : null;
+  var DEMO = !GAS && !CFG.apiUrl;
+  var memoria = {};
+  var guarda = { // armazenamento do navegador, com reserva em memória se ele estiver bloqueado
+    area: function () { return DEMO ? window.sessionStorage : window.localStorage; },
+    getItem: function (k) { try { return this.area().getItem(k); } catch (e) { return memoria[k] || null; } },
+    setItem: function (k, v) { memoria[k] = v; try { this.area().setItem(k, v); } catch (e) { /* segue em memória */ } },
+    removeItem: function (k) { delete memoria[k]; try { this.area().removeItem(k); } catch (e) { /* segue */ } }
+  };
 
   var S = { token: null, usuario: null, empresas: [], avisos: [], empresaId: null, dados: null, hoje: null, rota: 'inicio', filtro: {}, aberto: {}, usuarios: null, registro: null, login: { etapa: 'email', email: '' } };
 
@@ -67,11 +75,15 @@
 
   function api(acao, params) {
     var req = Object.assign({ acao: acao, token: S.token }, params || {});
+    var semRede = { ok: false, erro: { codigo: 'rede', mensagem: 'Sem conexão com o portal. Confira a internet e tente de novo.' } };
     var promessa = DEMO
       ? new Promise(function (ok) { setTimeout(function () { ok(window.PortalDemo.executar(req)); }, 60); })
+      : GAS ? new Promise(function (ok) {
+        GAS.withSuccessHandler(function (r) { ok(r || semRede); }).withFailureHandler(function () { ok(semRede); }).portalExecutar(req);
+      })
       : fetch(CFG.apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(req), redirect: 'follow', credentials: 'omit' })
         .then(function (r) { return r.json(); })
-        .catch(function () { return { ok: false, erro: { codigo: 'rede', mensagem: 'Sem conexão com o portal. Confira a internet e tente de novo.' } }; });
+        .catch(function () { return semRede; });
     return promessa.then(function (r) {
       if (r.ok) return r.dados;
       if (r.erro.codigo === 'sessao' && S.usuario) { encerrar(); }
@@ -867,7 +879,7 @@
     'novo-acesso': function () { formAcesso(null); },
     'editar-acesso': function (d) { formAcesso((S.usuarios || []).filter(function (u) { return u.email === d.email; })[0]); },
     'excluir-acesso': function (d) { confirmar('Excluir o acesso de ' + d.email + '?', function () { return api('excluirUsuario', { email: d.email }); }); },
-    'trocar-empresa': function (d) { S.empresaId = d.id; S.rota = 'inicio'; location.hash = '#/inicio'; recarregar(); },
+    'trocar-empresa': function (d) { S.empresaId = d.id; S.rota = 'inicio'; if (!GAS) history.replaceState(null, '', '#/inicio'); recarregar(); },
     'novo-aviso': function () {
       abrirModal('Novo aviso para todos os clientes', '<form data-f="salvar-aviso" class="form"><label>Título<input name="titulo" required maxlength="150"></label><label>Texto<textarea name="texto" rows="4" maxlength="2000"></textarea></label>' +
         '<div class="acoes"><button class="bt bt-principal" type="submit">Publicar aviso</button><button class="bt" type="button" data-a="fechar-modal">Cancelar</button></div></form>');
@@ -881,7 +893,7 @@
     S.token = token;
     guarda.setItem('portal.token', token);
     S.rota = 'inicio';
-    if (location.hash !== '#/inicio') history.replaceState(null, '', '#/inicio');
+    if (!GAS && location.hash !== '#/inicio') history.replaceState(null, '', '#/inicio');
     return comErro(iniciarSessao()).then(desenhar);
   }
 
@@ -911,7 +923,8 @@
     'nova-solicitacao': function (f) {
       return api('abrirSolicitacao', { empresaId: S.empresaId, tipo: f.elements.tipo.value, assunto: f.elements.assunto.value, texto: f.elements.texto.value }).then(function (d) {
         fecharModal(); S.aberto[d.item.id] = true; avisar('Solicitação enviada.');
-        location.hash = '#/solicitacoes';
+        S.rota = 'solicitacoes';
+        if (!GAS) history.replaceState(null, '', '#/solicitacoes');
         return recarregar();
       });
     },
@@ -934,7 +947,7 @@
       return api('salvarEmpresa', { empresa: empresa }).then(function (d) {
         fecharModal(); avisar('Cadastro salvo.');
         guarda.setItem('portal.empresa', d.empresa.id);
-        if (!f.dataset.id) { S.rota = 'empresa'; location.hash = '#/empresa'; }
+        if (!f.dataset.id) { S.rota = 'empresa'; if (!GAS) history.replaceState(null, '', '#/empresa'); }
         return iniciarSessao().then(desenhar);
       });
     },
@@ -953,7 +966,8 @@
   document.addEventListener('click', function (ev) {
     var el = ev.target.closest('[data-a]');
     if (!el) {
-      if (ev.target.closest('.lateral a')) document.body.classList.remove('menu-aberto');
+      var elo = ev.target.closest('a[href^="#/"]');
+      if (elo) { ev.preventDefault(); navegar(elo.getAttribute('href').slice(2)); }
       return;
     }
     var acao = ACOES[el.dataset.a];
@@ -986,8 +1000,13 @@
     if (ev.key === 'Escape' && !document.getElementById('modal').hidden) fecharModal();
   });
 
-  function aoMudarRota() {
-    var rota = (location.hash || '').replace(/^#\/?/, '') || 'inicio';
+  /** Vai para uma área. No painel do Apps Script o endereço não muda; fora dele, usa o # do endereço. */
+  function navegar(rota) {
+    if (!GAS && location.hash !== '#/' + rota) { location.hash = '#/' + rota; return; }
+    mostrarRota(rota);
+  }
+  function aoMudarRota() { mostrarRota((location.hash || '').replace(/^#\/?/, '') || 'inicio'); }
+  function mostrarRota(rota) {
     if (!PAGINAS[rota]) rota = 'inicio';
     S.rota = rota;
     document.body.classList.remove('menu-aberto');
@@ -1000,7 +1019,7 @@
   window.addEventListener('hashchange', aoMudarRota);
 
   // início
-  S.rota = (location.hash || '').replace(/^#\/?/, '') || 'inicio';
+  S.rota = GAS ? 'inicio' : (location.hash || '').replace(/^#\/?/, '') || 'inicio';
   if (!PAGINAS[S.rota]) S.rota = 'inicio';
   S.token = guarda.getItem('portal.token');
   if (S.token) {
