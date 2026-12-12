@@ -2,6 +2,8 @@
 
 > Pesquisa preliminar, feita em novembro de 2026. **Não é parecer jurídico.** Antes de operar,
 > valide com um advogado de sucessões e consulte a OAB sobre o modelo de negócio (seção 7).
+> As fontes foram reconferidas em 12/12/2026 (resultado na seção 12). Para rodar o script de
+> coleta, veja a seção 13.
 
 ---
 
@@ -312,9 +314,9 @@ competência (sucessões, documentação, pesquisa) e podem financiar a operaç�
 
 | Semana | Atividade | Entregável |
 |---|---|---|
-| 1–2 | Rodar `scripts/coletar_editais.py datajud` para dimensionar casos por estado e ano. Escolher de 3 a 5 TJs (ex.: SP, RJ, MG, PR, RS, estados com muita imigração). | Mapa do mercado |
+| 1–2 | Rodar `python3 scripts/coletar_editais.py datajud` (seção 13) para dimensionar casos por estado e ano. Escolher de 3 a 5 TJs (ex.: SP, RJ, MG, PR, RS, estados com muita imigração). | Mapa do mercado |
 | 1–2 | Consulta à OAB e parecer de um advogado de sucessões sobre o modelo (seção 7) | Parecer |
-| 3–6 | Rodar `coletar_editais.py djen --dias 180`. Ler os processos e triar com a planilha da seção 4. | Lista de 20 a 40 casos com fase e patrimônio |
+| 3–6 | Rodar `python3 scripts/coletar_editais.py djen --dias 180`. Ler os processos e triar com a planilha da seção 4. | Lista de 20 a 40 casos com fase e patrimônio |
 | 5–10 | Pesquisa genealógica em 5 a 10 casos selecionados | Taxa real de localização e custo real por caso |
 | 9–12 | Abordar 2 ou 3 herdeiros localizados, com o contrato validado | Taxa de conversão |
 | 12 | Recalcular a seção 8 com os números reais | Decisão: seguir, ajustar ou parar |
@@ -364,13 +366,83 @@ pesquisa).
 - [TJMG – Comunicação por edital no PJe](https://www.tjmg.jus.br/portal-tjmg/acoes-e-programas/gestao-de-primeira/processo-judicial-eletronico-fluxo-unificado-civel/comunicacao-por-edital-pje-8ACC82F9939F6E900193B165BE7809D2-00.htm)
 - [TJMG – Acórdão sobre cessão onerosa de direitos hereditários e escritura pública](https://www8.tjmg.jus.br/themis/baixaDocumento.do?tipo=1&numeroVerificador=1000023051250100120233195176)
 - [Jusbrasil – Jurisprudência sobre honorários quota litis](https://www.jusbrasil.com.br/jurisprudencia/busca?q=contrato+de+honor%C3%A1rios+quota+litis)
-- [Welivesecurity – Golpe da herança milionária](https://www.welivesecurity.com/pt/golpes-fraudes/novo-golpe-de-phishing-no-instagram-promete-heranca-milionaria/)
+- [ESET (antigo WeLiveSecurity) – Golpe da herança milionária (31/03/2025)](https://www.eset.com/blog/pt/casa/seguranca-digital/novo-golpe-de-phishing-no-instagram-promete-heranca-milionaria/)
 - [Walter Investigador – Localização de herdeiros](https://www.walterinvestigador.com.br/site/localizacao-de-herdeiros-como-encontrar-parentes-distantes)
+
+**Conferência dos links (12/12/2026):**
+- **Abriram e o conteúdo confere com o que o relatório cita:** ConJur, Noroeste News
+  (republicação da reportagem do g1, com os números e os casos da seção 3), Correio Braziliense,
+  Enciclopédia Jurídica PUC-SP, os três artigos do Jus.com.br, a página do PL 1.504/2019 no
+  Senado (última movimentação continua sendo o envio à Câmara em 10/12/2024), Rádio Senado,
+  Publicidade Imobiliária (os 486 processos são de uma reportagem de 30/03/2011), as duas
+  páginas do TJMG e o artigo da ESET.
+- **Link atualizado:** o artigo do WeLiveSecurity mudou para o blog da ESET. O endereço antigo
+  ainda redireciona, mas a lista acima já aponta para o novo.
+- **Não foi possível abrir a partir do ambiente de conferência (fora do Brasil, com acesso
+  automatizado):** a reportagem original do g1, a página de comunicações processuais do CNJ, a
+  wiki do DataJud, a busca do Jusbrasil e o site Walter Investigador. Isso não indica que
+  estejam fora do ar: os sites do CNJ e o g1 costumam recusar esse tipo de acesso. Confira
+  esses cinco no navegador.
+- O artigo do Jus.com.br sobre usucapião cita o REsp 36.959/SP. O REsp 253.719/RJ, mencionado
+  na seção 2.1, não aparece nele e deve ser conferido direto no site do STJ.
 
 **Lacunas desta pesquisa (verificar):**
 - Número oficial de processos de herança jacente por ano. As APIs do DataJud estavam
   sobrecarregadas e a do DJEN bloqueia acessos de fora do Brasil, por isso o script fica para
   rodar no Brasil.
-- Andamento do PL 1.504/2019 na Câmara depois de dez/2024.
+- Andamento do PL 1.504/2019 na Câmara depois de dez/2024. Em 12/12/2026 a página do Senado
+  seguia sem novidade e não localizamos o número que o projeto recebeu na Câmara.
 - Posição atual do STJ sobre o termo inicial dos 5 anos (REsp 445.653/RS e posteriores).
 - Percentuais praticados por empresas brasileiras de localização de herdeiros.
+
+---
+
+## 13. Como rodar o script de coleta
+
+O script `scripts/coletar_editais.py` consulta duas fontes públicas do CNJ e grava planilhas
+CSV na pasta `dados/` (que fica fora do Git).
+
+**O que você precisa:**
+- Python 3.9 ou mais novo. Não é preciso instalar nenhuma biblioteca.
+- **Conexão de internet no Brasil.** A API do DJEN recusa acessos de fora do país.
+
+**Comandos** (rode de dentro da pasta `pesquisa-heranca-jacente/`):
+
+```bash
+# 1. Tamanho do mercado: processos da classe "Herança Jacente" por tribunal e ano (DataJud)
+python3 scripts/coletar_editais.py datajud
+
+# O mesmo, só para alguns tribunais (mais rápido, bom para um primeiro teste)
+python3 scripts/coletar_editais.py datajud --tribunais tjsp,tjrj,tjmg
+
+# 2. Triagem: publicações do DJEN que mencionam "herança jacente" nos últimos 30 dias
+python3 scripts/coletar_editais.py djen --dias 30
+
+# Ajuda
+python3 scripts/coletar_editais.py --help
+```
+
+No Windows, use `python` ou `py` no lugar de `python3`.
+
+**Arquivos gerados:**
+
+| Arquivo | Colunas | Como ler |
+|---|---|---|
+| `dados/datajud_heranca_jacente_por_ano.csv` | tribunal, ano, processos | Uma linha `TOTAL` por tribunal e uma linha por ano de ajuizamento. `ERRO` significa que o tribunal não respondeu depois de 5 tentativas. |
+| `dados/djen_heranca_jacente_<início>_<fim>.csv` | tribunal, data, tipo, classe, processo, orgao, link, trecho | Uma linha por publicação, com os primeiros 600 caracteres do texto. É a lista de entrada da triagem da seção 4. |
+
+Os CSV estão em UTF-8. No Excel, abra por **Dados > De Texto/CSV** para os acentos saírem certos.
+
+**Problemas comuns:**
+
+| Mensagem | Causa provável | O que fazer |
+|---|---|---|
+| `Falha ao consultar o DJEN` ou `acesso negado (HTTP 403)` | Acesso de fora do Brasil, VPN ou servidor em nuvem | Rodar de uma conexão brasileira comum |
+| `O DataJud recusou o acesso (HTTP 401)` | O CNJ trocou a chave pública | Copiar a chave nova da [wiki do DataJud](https://datajud-wiki.cnj.jus.br/api-publica/acesso) e rodar com `DATAJUD_API_KEY="chave" python3 scripts/coletar_editais.py datajud` |
+| `tentativa N falhou ... aguardando` | API sobrecarregada | Esperar. O script tenta de novo sozinho, com intervalos maiores. |
+
+**O que foi testado (12/12/2026):** os dois comandos foram executados do início ao fim contra
+um servidor de teste local que imita as respostas das duas APIs, e geraram os CSV corretamente.
+A chamada às APIs reais **não pôde ser testada**, porque o ambiente de teste fica fora do
+Brasil e sem acesso aos servidores do CNJ. Na primeira execução real, confirme que os nomes dos
+campos e a chave pública do DataJud continuam os mesmos.
