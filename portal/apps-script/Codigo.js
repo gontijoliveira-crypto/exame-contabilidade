@@ -10,35 +10,52 @@
  * O link do aplicativo abre o portal inteiro (Portal.html), como os outros painéis.
  *
  * Propriedades do script usadas:
- *   PASTA_ID          pasta do Drive com os dados (criada por "instalar")
+ *   PASTA_ID          pasta do Drive com os dados (criada por "instalar" ou no primeiro acesso)
  *   ADMIN_EMAIL       e-mail que entra como escritório no primeiro acesso
  *   EMAIL_ESCRITORIO  e-mail que recebe os avisos de movimentação dos clientes (opcional)
  *   URL_PORTAL        endereço do portal, incluído nos e-mails (opcional)
  */
 
-/** Rode uma vez pelo editor do Apps Script. Cria a pasta de dados e grava as propriedades. */
+/**
+ * Rode uma vez pelo editor do Apps Script, para o Google pedir a autorização
+ * de acesso ao Drive e ao envio de e-mail. A pasta de dados é criada aqui ou,
+ * se ainda não existir, no primeiro acesso ao painel.
+ */
 function instalar() {
-  var props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('PASTA_ID')) {
-    var pasta = DriveApp.createFolder('Portal Contabilidade Online - dados');
-    props.setProperty('PASTA_ID', pasta.getId());
-  }
-  if (!props.getProperty('ADMIN_EMAIL')) {
-    props.setProperty('ADMIN_EMAIL', Session.getEffectiveUser().getEmail());
-  }
+  var props = prepararInstalacao_();
   Logger.log('Pasta de dados: ' + props.getProperty('PASTA_ID'));
   Logger.log('Primeiro acesso de escritório: ' + props.getProperty('ADMIN_EMAIL'));
 }
 
+/** Garante a pasta de dados e o e-mail do primeiro acesso. Pode rodar várias vezes sem duplicar nada. */
+function prepararInstalacao_() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('PASTA_ID') && props.getProperty('ADMIN_EMAIL')) return props;
+  var trava = LockService.getScriptLock();
+  trava.waitLock(25000);
+  try {
+    if (!props.getProperty('PASTA_ID')) {
+      var pasta = DriveApp.createFolder('Portal Contabilidade Online - dados');
+      props.setProperty('PASTA_ID', pasta.getId());
+    }
+    if (!props.getProperty('ADMIN_EMAIL')) {
+      props.setProperty('ADMIN_EMAIL', Session.getEffectiveUser().getEmail());
+    }
+  } finally {
+    trava.releaseLock();
+  }
+  return props;
+}
+
 function doPost(e) {
   var resposta;
+  var req;
   try {
-    var req = JSON.parse(e.postData.contents);
-    resposta = PortalNucleo.criar(montarAmbiente_()).executar(req);
+    req = JSON.parse(e.postData.contents);
   } catch (erro) {
-    console.error(erro);
-    resposta = { ok: false, erro: { codigo: 'requisicao', mensagem: 'Requisição inválida.' } };
+    req = null;
   }
+  resposta = req ? portalExecutar(req) : { ok: false, erro: { codigo: 'requisicao', mensagem: 'Requisição inválida.' } };
   return ContentService.createTextOutput(JSON.stringify(resposta)).setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -55,16 +72,14 @@ function portalExecutar(req) {
     return PortalNucleo.criar(montarAmbiente_()).executar(req);
   } catch (erro) {
     console.error(erro);
-    return { ok: false, erro: { codigo: 'interno', mensagem: 'O portal ainda não foi instalado. Rode a função "instalar" no editor.' } };
+    return { ok: false, erro: { codigo: 'instalacao', mensagem: 'O portal não conseguiu abrir a pasta de dados no Drive. Rode a função "instalar" no editor e autorize o acesso.' } };
   }
 }
 
 function montarAmbiente_() {
-  var props = PropertiesService.getScriptProperties();
+  var props = prepararInstalacao_();
   var cache = CacheService.getScriptCache();
-  var pastaId = props.getProperty('PASTA_ID');
-  if (!pastaId) throw new Error('Rode a função "instalar" antes de publicar.');
-  var raiz = DriveApp.getFolderById(pastaId);
+  var raiz = DriveApp.getFolderById(props.getProperty('PASTA_ID'));
 
   function subpasta(pai, nome) {
     var it = pai.getFoldersByName(nome);
