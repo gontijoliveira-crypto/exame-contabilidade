@@ -1,0 +1,9 @@
+{
+  "name": "portal-contabilidade-online",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Portal de autoatendimento dos clientes do escritório. Sem dependências.",
+  "scripts": {
+    "test": "node --test"
+  }
+}
