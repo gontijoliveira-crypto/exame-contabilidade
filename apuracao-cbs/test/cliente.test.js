@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { COTA_DIARIA, ErroDaApi, ErroDeCota, criarCliente, hojeEmBrasilia } from "../src/cliente.js";
 import { resumirRecolhimentos, textoDoResumo } from "../src/resumo.js";
 import { ErroDeEntrada, cnpjBase, cnpjCompleto, cnpjValido, chaveDfe, periodo, valorEmReais } from "../src/validacao.js";
 
-// Exemplos copiados da documentação oficial (docs.receitafederal.gov.br/apuracao-cbs, versões de 13/11/2026).
+// Exemplos copiados da documentação oficial (docs.receitafederal.gov.br/apuracao-cbs, versões publicadas até 11/12/2026).
 const RECOLHIMENTOS = {
   tiqueteSolicitacao: "48d88a3c-eff9-4489-8e3a-cde8d878d3f7.1E0CE7A4",
   ni: "12345678",
@@ -32,6 +35,7 @@ const DARF_OK = {
 };
 const CNPJ = "63334737000160"; // Expo Contabilidade e Consultoria
 const CHAVE = "35260912345678000123550010000000011000000010";
+const CHAVE_2 = "35260912345678000123550010000000021000000029";
 
 const json = (corpo, status = 200) => new Response(JSON.stringify(corpo), { status, headers: { "content-type": "application/json" } });
 
@@ -68,6 +72,11 @@ test("validação: CNPJ com dígito verificador, raiz, chave, valores e período
   assert.throws(() => cnpjCompleto("63334737"), ErroDeEntrada);
   assert.equal(chaveDfe("3526 0912 3456 7800 0123 5500 1000 0000 0110 0000 0010"), CHAVE);
   assert.throws(() => chaveDfe("123"), ErroDeEntrada);
+  assert.throws(() => chaveDfe(CHAVE + "0"), ErroDeEntrada); // a documentação fixa 44 posições
+  // CNPJ alfanumérico (exemplo divulgado pela Receita Federal)
+  assert.equal(cnpjValido("12ABC34501DE35"), true);
+  assert.equal(cnpjValido("12ABC34501DE36"), false);
+  assert.equal(cnpjBase("12.abc.345/01de-35"), "12ABC345");
   assert.deepEqual(["1.500,75", "1500,75", "1500.75", 1500.75, "R$ 2.000,00", "1.500"].map(valorEmReais), [1500.75, 1500.75, 1500.75, 1500.75, 2000, 1500]);
   for (const ruim of ["0", "-1", "1,234", "abc", "", null]) assert.throws(() => valorEmReais(ruim), ErroDeEntrada, String(ruim));
   assert.equal(periodo("08/2026"), "08/2026");
@@ -175,34 +184,88 @@ test("arquivo ainda indisponível: 404 com o código da Receita", async () => {
   await assert.rejects(cliente.baixar("t-123456"), (e) => e.status === 404 && e.codigo === "ARQUIVO_INDISPONIVEL");
 });
 
-test("DARF de RAD: total e parcial, no formato da documentação", async () => {
-  const { cliente, chamadas } = montar([TOKEN, ["POST", /\/v2\/rad\/63334737000160$/, json(DARF_OK)]]);
-  const [r] = await cliente.gerarDarfRad("63.334.737/0001-60", [{ chave: CHAVE, valorParcial: "1.500,75" }]);
-  assert.equal(r.chave, CHAVE);
+/** Receita de mentira para um pedido de DARF: abre (201), conclui e entrega o arquivo de retorno. */
+const rotasDeDarf = (regexAbertura, arquivo) => [
+  TOKEN,
+  ["POST", regexAbertura, json({ tiqueteSolicitacao: "darf-123456", tEASegundos: 5 }, 201)],
+  ["GET", /\/situacao\/darf-123456$/, json({ situacao: "CONCLUIDA" })],
+  ["GET", /\/download\/darf-123456$/, json({ urlAssinada: "https://storage.exemplo.gov.br/darf?assinatura=abc" })],
+  ["GET", /^https:\/\/storage\.exemplo\.gov\.br\//, json({ tiqueteSolicitacao: "darf-123456", ...arquivo })],
+];
+const abertura = (chamadas, trecho) => JSON.parse(chamadas.findLast((c) => c.metodo === "POST" && c.url.includes(trecho)).corpo);
+
+test("DARF de RAD: pedido assíncrono com CNPJ base e listas de chaves e valores, como na documentação", async () => {
+  const { cliente, chamadas } = montar(rotasDeDarf(/\/apuracao-cbs\/v2\/rad\/63334737$/, DARF_OK));
+  const r = await cliente.gerarDarfRad("63.334.737/0001-60", [{ chave: CHAVE, valorParcial: "1.500,75" }, { chave: CHAVE_2, valorParcial: 20 }]);
+  assert.deepEqual(r.chaves, [CHAVE, CHAVE_2]);
+  assert.equal(r.tiquete, "darf-123456");
   assert.equal(r.pagamento.valorDarfTotal, 115.55);
   assert.equal(r.darf.linkDarfPDF, "https://api.receitafederal.gov.br/darf/x.pdf");
-  assert.deepEqual(JSON.parse(chamadas.at(-1).corpo), [{ chaveDFE: CHAVE, opcaoPagamento: "PAGAMENTO_PARCIAL", valorDarfParcial: 1500.75 }]);
-  await cliente.gerarDarfRad(CNPJ, [{ chave: CHAVE }]);
-  assert.deepEqual(JSON.parse(chamadas.at(-1).corpo), [{ chaveDFE: CHAVE, opcaoPagamento: "PAGAMENTO_TOTAL" }]);
+  assert.deepEqual(abertura(chamadas, "/rad/"), { urlRetorno: "", chaveDFE: [CHAVE, CHAVE_2], opcaoPagamento: "PAGAMENTO_PARCIAL", valorDarfParcial: [1500.75, 20] });
+  await cliente.gerarDarfRad("63334737", [{ chave: CHAVE }]);
+  assert.deepEqual(abertura(chamadas, "/rad/"), { urlRetorno: "", chaveDFE: [CHAVE], opcaoPagamento: "PAGAMENTO_TOTAL" });
+  assert.equal(cliente.cotaRestante().recolhimentos, 4, "DARF não gasta a cota das consultas");
 });
 
-test("DARF de RAD: recusas da Receita viram mensagem por documento", async () => {
-  const { cliente } = montar([TOKEN, ["POST", /\/v2\/rad\//, json({ cdRetorno: "CNPJ_NAO_ADQUIRENTE", mensagem: "CNPJ não é o adquirente da DF-e" }, 400)]]);
-  const [r] = await cliente.gerarDarfRad(CNPJ, [{ chave: CHAVE }]);
-  assert.equal(r.codigo, "CNPJ_NAO_ADQUIRENTE");
-  assert.match(r.erro, /não é o adquirente/);
+test("DARF de RAD: pedidos que a Receita recusaria nem são enviados", async () => {
+  const { cliente, chamadas } = montar([TOKEN]);
   await assert.rejects(cliente.gerarDarfRad(CNPJ, []), ErroDeEntrada);
-  await assert.rejects(cliente.gerarDarfRad("63334737", [{ chave: CHAVE }]), ErroDeEntrada); // exige CNPJ completo
+  await assert.rejects(cliente.gerarDarfRad(CNPJ, [{ chave: CHAVE }, { chave: CHAVE }]), /repetida/);
+  await assert.rejects(cliente.gerarDarfRad(CNPJ, [{ chave: CHAVE, valorParcial: "10" }, { chave: CHAVE_2 }]), /todos os documentos/);
+  await assert.rejects(cliente.gerarDarfRad(CNPJ, Array.from({ length: 100 }, (_, i) => ({ chave: String(i).padStart(44, "3") }))), /99 documentos/);
+  assert.equal(chamadas.length, 0);
 });
 
-test("DARF de PCONT: período e pagamento parcial", async () => {
-  const { cliente, chamadas } = montar([TOKEN, ["POST", /\/v2\/pcont\/63334737000160$/, json(DARF_OK)]]);
+test("DARF de RAD: recusas da Receita na abertura, na situação e no arquivo de retorno", async () => {
+  const naAbertura = montar([TOKEN, ["POST", /\/v2\/rad\//, json({ codigoErro: "DADOS_DE_ENTRADA_INVALIDOS", mensagemErro: "Chave DF-e duplicada" }, 400)]]).cliente;
+  await assert.rejects(naAbertura.gerarDarfRad(CNPJ, [{ chave: CHAVE }]), (e) => e.status === 400 && e.codigo === "DADOS_DE_ENTRADA_INVALIDOS" && /duplicada/.test(e.message));
+
+  const naSituacao = montar([
+    TOKEN,
+    ["POST", /\/v2\/rad\//, json({ tiqueteSolicitacao: "darf-123456", tEASegundos: -1 }, 201)],
+    ["GET", /\/situacao\//, json({ situacao: "ERRO", codigoErro: "VALOR_PARCIAL_SUPERIOR_DFE", mensagemErro: "Valor parcial superior ao da DF-e", dadosInvalidos: { "chaveDFE[0]": CHAVE } })],
+  ]).cliente;
+  await assert.rejects(naSituacao.gerarDarfRad(CNPJ, [{ chave: CHAVE, valorParcial: "999999" }]), (e) => e.codigo === "VALOR_PARCIAL_SUPERIOR_DFE" && e.dados.dadosInvalidos["chaveDFE[0]"] === CHAVE && e.dados.tiquete === "darf-123456");
+
+  const noArquivo = montar(rotasDeDarf(/\/v2\/rad\//, { cdRetorno: "DADOS_DE_ENTRADA_INVALIDOS", mensagem: "Dados de entrada inválidos", dadosInvalidos: { "chaveDFE[0]": CHAVE } })).cliente;
+  await assert.rejects(noArquivo.gerarDarfRad(CNPJ, [{ chave: CHAVE }]), (e) => e.codigo === "DADOS_DE_ENTRADA_INVALIDOS" && /inválidos/.test(e.message));
+});
+
+test("DARF de PCONT: pedido assíncrono com CNPJ base, período e pagamento parcial", async () => {
+  const { cliente, chamadas } = montar(rotasDeDarf(/\/apuracao-cbs\/v2\/pcont\/63334737$/, { ...DARF_OK, informacoesPagamento: { ...DARF_OK.informacoesPagamento, valorDarfMulta: 0, valorDarfJuros: 0 } }));
   const r = await cliente.gerarDarfPcont(CNPJ, { pa: "08/2026" });
   assert.equal(r.pagamento.dataMaximaPagamento, "2026-08-13");
-  assert.deepEqual(JSON.parse(chamadas.at(-1).corpo), { pa: "08/2026", opcaoPagamento: "PAGAMENTO_TOTAL" });
+  assert.deepEqual(abertura(chamadas, "/pcont/"), { urlRetorno: "", pa: "08/2026", opcaoPagamento: "PAGAMENTO_TOTAL" });
   await cliente.gerarDarfPcont(CNPJ, { pa: "08/2026", valorParcial: "500" });
-  assert.deepEqual(JSON.parse(chamadas.at(-1).corpo), { pa: "08/2026", opcaoPagamento: "PAGAMENTO_PARCIAL", valorDarfParcial: 500 });
+  assert.deepEqual(abertura(chamadas, "/pcont/"), { urlRetorno: "", pa: "08/2026", opcaoPagamento: "PAGAMENTO_PARCIAL", valorDarfParcial: 500 });
   await assert.rejects(cliente.gerarDarfPcont(CNPJ, { pa: "2026-08" }), ErroDeEntrada);
+});
+
+test("Produção Restrita: mesmas APIs no caminho prr-apuracao-cbs", async () => {
+  const { cliente, chamadas } = montar([TOKEN, ["GET", /\/situacao\//, json({ situacao: "PENDENTE" })]], { ambiente: "producao-restrita" });
+  await cliente.situacao("t-123456");
+  assert.equal(chamadas.at(-1).url, "https://api.receitafederal.gov.br/prr-apuracao-cbs/v2/situacao/t-123456");
+  assert.throws(() => criarCliente({ clientId: "a", clientSecret: "b", ambiente: "homologacao" }), ErroDeEntrada);
+});
+
+test("429 da Receita (cota estourada do lado dela) vira mensagem clara", async () => {
+  const { cliente } = montar([TOKEN, ["POST", /\/debitos\//, new Response("", { status: 429 })]]);
+  await assert.rejects(cliente.solicitar("debitos", CNPJ), (e) => e.status === 429 && /cota/.test(e.message));
+});
+
+test("linha de comando: darf-rad mostra o andamento e o DARF e salva o resultado na pasta de dados", async () => {
+  const { cliente } = montar(rotasDeDarf(/\/v2\/rad\//, DARF_OK));
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), "apuracao-cbs-"));
+  process.env.PASTA_DADOS = pasta; // lida quando o cli.js é carregado
+  const { executar } = await import("../src/cli.js");
+  const linhas = [];
+  await executar(["darf-rad", CNPJ, CHAVE], { cliente, escrever: (l) => linhas.push(l) });
+  assert.match(linhas[0], /Tíquete darf-123456/);
+  assert.match(linhas.at(-1), /1 documento\(s\)\. DARF de R\$\s115,55, pagar até 2026-08-13/);
+  const salvos = fs.readdirSync(pasta);
+  assert.equal(salvos.length, 1);
+  assert.match(salvos[0], /^darf-rad-.*\.json$/);
+  fs.rmSync(pasta, { recursive: true });
 });
 
 test("resumo do RAD: total por fornecedor e período, em centavos", () => {
